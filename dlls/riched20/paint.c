@@ -23,8 +23,6 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(richedit);
 
-static void draw_paragraph( ME_Context *c, ME_Paragraph *para );
-
 static inline BOOL editor_opaque( ME_TextEditor *editor )
 {
     return editor->back_style != TXTBACK_TRANSPARENT;
@@ -932,7 +930,7 @@ static void draw_para_number( ME_Context *c, ME_Paragraph *para )
     }
 }
 
-static void draw_paragraph( ME_Context *c, ME_Paragraph *para )
+void draw_paragraph( ME_Context *c, ME_Paragraph *para )
 {
   int align = SetTextAlign(c->hDC, TA_BASELINE);
   ME_DisplayItem *p;

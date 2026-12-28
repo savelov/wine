@@ -1029,17 +1029,14 @@ static void adjust_para_y( ME_Paragraph *para, ME_Context *c, struct repaint_ran
     }
 }
 
-BOOL wrap_marked_paras_dc( ME_TextEditor *editor, HDC hdc, BOOL invalidate )
+BOOL wrap_marked_paras_context( ME_TextEditor *editor, ME_Context *c, BOOL invalidate )
 {
   ME_Paragraph *para, *next;
   struct wine_rb_entry *entry, *next_entry = NULL;
-  ME_Context c;
   int totalWidth = editor->nTotalWidth, prev_width;
   struct repaint_range repaint = { NULL, NULL };
 
   if (!editor->marked_paras.root) return FALSE;
-
-  ME_InitContext( &c, editor, hdc );
 
   entry = rb_head( editor->marked_paras.root );
   while (entry)
@@ -1056,20 +1053,20 @@ BOOL wrap_marked_paras_dc( ME_TextEditor *editor, HDC hdc, BOOL invalidate )
     else
         next_entry = rb_next( entry );
 
-    c.pt = para->pt;
+    c->pt = para->pt;
     prev_width = para->nWidth;
-    ME_WrapTextParagraph( editor, &c, para );
+    ME_WrapTextParagraph( editor, c, para );
     if (prev_width == totalWidth && para->nWidth < totalWidth)
       totalWidth = get_total_width(editor);
     else
       totalWidth = max(totalWidth, para->nWidth);
 
     update_repaint( para, &repaint );
-    adjust_para_y( para, &c, &repaint );
+    adjust_para_y( para, c, &repaint );
 
     if (para_next( para ))
     {
-      if (c.pt.x != para_next( para )->pt.x || c.pt.y != para_next( para )->pt.y ||
+      if (c->pt.x != para_next( para )->pt.x || c->pt.y != para_next( para )->pt.y ||
           para_in_table( para ))
       {
         next = para;
@@ -1077,8 +1074,8 @@ BOOL wrap_marked_paras_dc( ME_TextEditor *editor, HDC hdc, BOOL invalidate )
                next != &editor->pBuffer->pLast->member.para)
         {
           update_repaint( para_next( next ), &repaint );
-          para_next( next )->pt = c.pt;
-          adjust_para_y( para_next( next ), &c, &repaint );
+          para_next( next )->pt = c->pt;
+          adjust_para_y( para_next( next ), c, &repaint );
           next = para_next( next );
         }
       }
@@ -1087,17 +1084,28 @@ BOOL wrap_marked_paras_dc( ME_TextEditor *editor, HDC hdc, BOOL invalidate )
   }
   wine_rb_destroy( &editor->marked_paras, NULL, NULL );
 
-  editor->sizeWindow.cx = c.rcView.right-c.rcView.left;
-  editor->sizeWindow.cy = c.rcView.bottom-c.rcView.top;
+  editor->sizeWindow.cx = c->rcView.right-c->rcView.left;
+  editor->sizeWindow.cy = c->rcView.bottom-c->rcView.top;
 
   editor->nTotalLength = editor->pBuffer->pLast->member.para.pt.y;
   editor->nTotalWidth = totalWidth;
 
-  ME_DestroyContext(&c);
-
   if (invalidate && (repaint.start || editor->nTotalLength < editor->nLastTotalLength))
     para_range_invalidate( editor, repaint.start, repaint.end);
   return !!repaint.start;
+}
+
+BOOL wrap_marked_paras_dc( ME_TextEditor *editor, HDC hdc, BOOL invalidate )
+{
+  ME_Context c;
+  BOOL ret;
+
+  if (!editor->marked_paras.root) return FALSE;
+
+  ME_InitContext( &c, editor, hdc );
+  ret = wrap_marked_paras_context( editor, &c, invalidate );
+  ME_DestroyContext( &c );
+  return ret;
 }
 
 BOOL ME_WrapMarkedParagraphs( ME_TextEditor *editor )

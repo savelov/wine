@@ -3014,6 +3014,7 @@ ME_TextEditor *ME_MakeEditor(ITextHost *texthost, BOOL bEmulateVersion10)
   ed->nZoomNumerator = ed->nZoomDenominator = 0;
   ed->nAvailWidth = 0; /* wrap to client area */
   list_init( &ed->style_list );
+  ed->have_last_format = 0;
 
   hdc = ITextHost_TxGetDC( ed->texthost );
   ME_MakeFirstParagraph( ed, hdc );
@@ -3318,10 +3319,8 @@ LRESULT editor_handle_message( ME_TextEditor *editor, UINT msg, WPARAM wParam,
 
   switch(msg) {
 
-  UNSUPPORTED_MSG(EM_DISPLAYBAND)
   UNSUPPORTED_MSG(EM_FINDWORDBREAK)
   UNSUPPORTED_MSG(EM_FMTLINES)
-  UNSUPPORTED_MSG(EM_FORMATRANGE)
   UNSUPPORTED_MSG(EM_GETBIDIOPTIONS)
   UNSUPPORTED_MSG(EM_GETEDITSTYLE)
   UNSUPPORTED_MSG(EM_GETIMECOMPMODE)
@@ -3342,6 +3341,11 @@ LRESULT editor_handle_message( ME_TextEditor *editor, UINT msg, WPARAM wParam,
   UNSUPPORTED_MSG(EM_SETWORDBREAKPROCEX)
 
 /* Messages specific to Richedit controls */
+
+  case EM_DISPLAYBAND:
+    return editor_display_band( editor, (const RECT *)lParam );
+  case EM_FORMATRANGE:
+    return editor_format_range( editor, (FORMATRANGE *)lParam, wParam != 0 );
 
   case EM_STREAMIN:
    return ME_StreamIn(editor, wParam, (EDITSTREAM*)lParam, TRUE);

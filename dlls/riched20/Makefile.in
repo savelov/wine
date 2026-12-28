@@ -9,6 +9,7 @@ SOURCES = \
 	clipboard.c \
 	context.c \
 	editor.c \
+	format.c \
 	list.c \
 	ocr_reverse.svg \
 	paint.c \

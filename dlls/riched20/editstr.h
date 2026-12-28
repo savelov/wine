@@ -450,6 +450,10 @@ typedef struct tagME_TextEditor
   struct list style_list;
   struct list reobj_list;
   struct wine_rb_tree marked_paras;
+
+  /* Last EM_FORMATRANGE request, used by EM_DISPLAYBAND */
+  FORMATRANGE last_format;
+  unsigned int have_last_format : 1;
 } ME_TextEditor;
 
 typedef struct tagME_Context

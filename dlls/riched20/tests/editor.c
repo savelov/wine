@@ -5780,12 +5780,12 @@ static void test_EM_FORMATRANGE(void)
   fr.chrg.cpMin = 0;
   fr.chrg.cpMax = -1;
   r = SendMessageA(hwndRichEdit, EM_FORMATRANGE, FALSE, (LPARAM)&fr);
-  todo_wine ok(r == 2, "r=%d expected r=2\n", r);
+  ok(r == 2, "r=%d expected r=2\n", r);
 
   SendMessageA(hwndRichEdit, WM_SETTEXT, 0, (LPARAM)"ab");
   fr.rc.bottom = fr.rcPage.bottom;
   r = SendMessageA(hwndRichEdit, EM_FORMATRANGE, FALSE, (LPARAM)&fr);
-  todo_wine ok(r == 3, "r=%d expected r=3\n", r);
+  ok(r == 3, "r=%d expected r=3\n", r);
 
   SendMessageA(hwndRichEdit, EM_FORMATRANGE, FALSE, 0);
 
@@ -5815,7 +5815,7 @@ static void test_EM_FORMATRANGE(void)
     fr.rc.bottom = fr.rcPage.bottom = (stringsize.cy + 10) * tpp_y;
 
     r = SendMessageA(hwndRichEdit, EM_FORMATRANGE, TRUE, 0);
-    todo_wine {
+    {
     ok(r == len, "Expected %d, got %d\n", len, r);
     }
 
@@ -5825,12 +5825,12 @@ static void test_EM_FORMATRANGE(void)
     fr.chrg.cpMin = 0;
     fr.chrg.cpMax = -1;
     r = SendMessageA(hwndRichEdit, EM_FORMATRANGE, TRUE, (LPARAM)&fr);
-    todo_wine {
+    {
     if (! skip_non_english)
       ok(fr.rc.bottom == (stringsize.cy * tpp_y), "Expected bottom to be %ld, got %ld\n", (stringsize.cy * tpp_y), fr.rc.bottom);
     }
     if (fmtstrings[i].first)
-      todo_wine {
+      {
       ok(r == fmtstrings[i].first, "Expected %d, got %d\n", fmtstrings[i].first, r);
       }
     else
@@ -5840,7 +5840,7 @@ static void test_EM_FORMATRANGE(void)
     fr.chrg.cpMin = r;
     r = SendMessageA(hwndRichEdit, EM_FORMATRANGE, TRUE, (LPARAM)&fr);
     if (fmtstrings[i].second)
-      todo_wine {
+      {
       ok(r == fmtstrings[i].second, "Expected %d, got %d\n", fmtstrings[i].second, r);
       }
     else if (! skip_non_english)
@@ -5849,7 +5849,7 @@ static void test_EM_FORMATRANGE(void)
     /* There is at least one more page, but we don't care */
 
     r = SendMessageA(hwndRichEdit, EM_FORMATRANGE, TRUE, 0);
-    todo_wine {
+    {
     ok(r == len, "Expected %d, got %d\n", len, r);
     }
     winetest_pop_context();

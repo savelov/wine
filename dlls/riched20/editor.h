@@ -202,6 +202,11 @@ BOOL ME_WrapMarkedParagraphs(ME_TextEditor *editor);
 void para_range_invalidate( ME_TextEditor *editor, ME_Paragraph *start_para, ME_Paragraph *last_para );
 void ME_SendRequestResize(ME_TextEditor *editor, BOOL force);
 BOOL wrap_marked_paras_dc( ME_TextEditor *editor, HDC hdc, BOOL invalidate );
+BOOL wrap_marked_paras_context( ME_TextEditor *editor, ME_Context *c, BOOL invalidate );
+
+/* format.c */
+LRESULT editor_format_range( ME_TextEditor *editor, FORMATRANGE *fr, BOOL draw );
+BOOL editor_display_band( ME_TextEditor *editor, const RECT *band );
 
 /* para.c */
 void editor_get_selection_paras(ME_TextEditor *editor, ME_Paragraph **para, ME_Paragraph **para_end );
@@ -237,6 +242,7 @@ static inline ME_DisplayItem *para_get_di(ME_Paragraph *para)
 }
 
 /* paint.c */
+void draw_paragraph( ME_Context *c, ME_Paragraph *para );
 void editor_draw( ME_TextEditor *editor, HDC hDC, const RECT *update );
 void ME_Repaint(ME_TextEditor *editor);
 void ME_RewrapRepaint(ME_TextEditor *editor);
