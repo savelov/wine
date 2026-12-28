@@ -5741,6 +5741,123 @@ static void test_WM_PASTE(void)
     DestroyWindow(hwndRichEdit);
 }
 
+static int get_text_width(HWND hwnd)
+{
+    POINTL first, last;
+
+    SendMessageA(hwnd, EM_POSFROMCHAR, (WPARAM)&first, 0);
+    SendMessageA(hwnd, EM_POSFROMCHAR, (WPARAM)&last, 40);
+    return last.x - first.x;
+}
+
+static HWND create_zoomed_richedit(BOOL default_style, int num, int den)
+{
+    HWND hwnd = CreateWindowA(RICHEDIT_CLASS20A, NULL, ES_MULTILINE | WS_POPUP, 0, 0, 1800, 300, NULL, NULL,
+                              hmoduleRichEdit, NULL);
+    CHARFORMAT2A cf;
+
+    memset(&cf, 0, sizeof(cf));
+    cf.cbSize = sizeof(cf);
+    cf.dwMask = CFM_FACE | CFM_SIZE;
+    cf.yHeight = 200;
+    strcpy(cf.szFaceName, "Tahoma");
+
+    SendMessageA(hwnd, EM_SETZOOM, num, den);
+    if (default_style) SendMessageA(hwnd, EM_SETCHARFORMAT, SCF_DEFAULT, (LPARAM)&cf);
+    SendMessageA(hwnd, WM_SETTEXT, 0, (LPARAM)"The quick brown fox jumps over the lazy dog");
+    if (!default_style) SendMessageA(hwnd, EM_SETCHARFORMAT, SCF_ALL, (LPARAM)&cf);
+    return hwnd;
+}
+
+static int CALLBACK count_records(HDC hdc, HANDLETABLE *table, const ENHMETARECORD *record, int count, LPARAM param)
+{
+    switch (record->iType)
+    {
+    case EMR_EXTTEXTOUTA:
+    case EMR_EXTTEXTOUTW:
+    case EMR_SMALLTEXTOUT:
+    case EMR_BITBLT:
+    case EMR_LINETO:
+        ++*(int *)param;
+    }
+    return 1;
+}
+
+/* Local tests for the EM_FORMATRANGE patch */
+static void test_format_range_local(void)
+{
+    static const char table[] = "{\\rtf1{\\ul underlined}\\par\\trowd\\cellx2000\\cellx4000\\intbl one\\cell two\\cell\\row\\pard end\\par}";
+    static const int zoom[][2] = { {3, 1}, {1, 2}, {0, 0}, {2, 1} };
+    int i, style, count, width, expect, ret, ret2;
+    HENHMETAFILE emf;
+    FORMATRANGE fr;
+    HWND hwnd, ref;
+    HDC hdc;
+
+    /* The spacing has to follow the zoom factor, also after formatting for a device */
+    for (style = 0; style < 2; style++)
+    {
+        hwnd = create_zoomed_richedit(style, 0, 0);
+        for (i = 0; i < ARRAY_SIZE(zoom); i++)
+        {
+            winetest_push_context("style %d, zoom %d/%d", style, zoom[i][0], zoom[i][1]);
+            ref = create_zoomed_richedit(style, zoom[i][0], zoom[i][1]);
+            expect = get_text_width(ref);
+            DestroyWindow(ref);
+
+            SendMessageA(hwnd, EM_SETZOOM, zoom[i][0], zoom[i][1]);
+            width = get_text_width(hwnd);
+            ok(width == expect, "got width %d, expected %d\n", width, expect);
+
+            hdc = GetDC(NULL);
+            fr.hdc = fr.hdcTarget = hdc;
+            SetRect(&fr.rc, 0, 0, 9000, 6000);
+            fr.rcPage = fr.rc;
+            fr.chrg.cpMin = 0;
+            fr.chrg.cpMax = -1;
+            SendMessageA(hwnd, EM_FORMATRANGE, FALSE, (LPARAM)&fr);
+            SendMessageA(hwnd, EM_FORMATRANGE, FALSE, 0);
+            ReleaseDC(NULL, hdc);
+            width = get_text_width(hwnd);
+            ok(width == expect, "after formatting: got width %d, expected %d\n", width, expect);
+            winetest_pop_context();
+        }
+        DestroyWindow(hwnd);
+    }
+
+    /* Nothing is drawn with an empty clip region, but the page is still measured */
+    hwnd = new_richedit(NULL);
+    SendMessageA(hwnd, WM_SETTEXT, 0, (LPARAM)table);
+    ret = 0;
+    for (i = 0; i < 2; i++)
+    {
+        hdc = CreateEnhMetaFileA(NULL, NULL, NULL, NULL);
+        if (i) IntersectClipRect(hdc, 0, 0, 0, 0);
+        fr.hdc = fr.hdcTarget = hdc;
+        SetRect(&fr.rc, 0, 0, 9000, 6000);
+        fr.rcPage = fr.rc;
+        fr.chrg.cpMin = 0;
+        fr.chrg.cpMax = -1;
+        ret2 = SendMessageA(hwnd, EM_FORMATRANGE, TRUE, (LPARAM)&fr);
+        SendMessageA(hwnd, EM_FORMATRANGE, FALSE, 0);
+        emf = CloseEnhMetaFile(hdc);
+        count = 0;
+        EnumEnhMetaFile(NULL, emf, count_records, &count, NULL);
+        DeleteEnhMetaFile(emf);
+        if (!i)
+        {
+            ret = ret2;
+            ok(count > 0, "nothing was drawn\n");
+        }
+        else
+        {
+            ok(ret2 == ret, "got %d, expected %d\n", ret2, ret);
+            ok(!count, "got %d drawing records\n", count);
+        }
+    }
+    DestroyWindow(hwnd);
+}
+
 static void test_EM_FORMATRANGE(void)
 {
   int r, i, tpp_x, tpp_y;
@@ -5857,6 +5974,8 @@ static void test_EM_FORMATRANGE(void)
 
   ReleaseDC(NULL, hdc);
   DestroyWindow(hwndRichEdit);
+
+  test_format_range_local();
 }
 
 static int nCallbackCount = 0;

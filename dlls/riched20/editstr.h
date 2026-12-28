@@ -74,6 +74,7 @@ typedef struct tagME_Style
   TEXTMETRICW tm; /* cached font metrics for the style */
   int nRefs; /* reference count */
   SCRIPT_CACHE script_cache;
+  LONG script_cache_height; /* font height that script_cache was filled for */
   struct list entry;
 } ME_Style;
 

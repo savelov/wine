@@ -129,6 +129,7 @@ ME_Style *ME_MakeStyle(CHARFORMAT2W *style)
   memset(&s->tm, 0, sizeof(s->tm));
   s->tm.tmAscent = -1;
   s->script_cache = NULL;
+  s->script_cache_height = 0;
   list_init(&s->entry);
   all_refs++;
   TRACE_(richedit_style)("ME_MakeStyle %p, total refs=%d\n", s, all_refs);
@@ -378,6 +379,14 @@ void select_style( ME_Context *c, ME_Style *s )
     if (s)
     {
         ME_LogFontFromStyle( c, &lf, s );
+
+        /* The glyph widths in the cache are only valid for one font size, which
+         * depends on the zoom factor and on the resolution of the device */
+        if (s->script_cache_height != lf.lfHeight)
+        {
+            ScriptFreeCache( &s->script_cache );
+            s->script_cache_height = lf.lfHeight;
+        }
 
         for (i = 0; i < HFONT_CACHE_SIZE; i++)
             c->editor->pFontCache[i].nAge++;

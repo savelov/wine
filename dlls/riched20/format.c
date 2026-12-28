@@ -50,9 +50,24 @@ static void free_script_caches( ME_TextEditor *editor )
 {
     ME_Style *style;
 
-    /* The caches hold glyph metrics for the previous device resolution */
+    /* Devices can have different glyph widths even if the font height is the same */
     LIST_FOR_EACH_ENTRY( style, &editor->style_list, ME_Style, entry )
         ScriptFreeCache( &style->script_cache );
+    ScriptFreeCache( &editor->pBuffer->pDefaultStyle->script_cache ); /* not in the list */
+}
+
+/* Applications select an empty clip region to find the page breaks without
+ * drawing anything. Only that region is checked, and not the visible area,
+ * because a metafile can be larger than its reference device. */
+static BOOL is_clip_empty( HDC hdc )
+{
+    HRGN region = CreateRectRgn( 0, 0, 0, 0 );
+    RECT box;
+    BOOL ret;
+
+    ret = GetClipRgn( hdc, region ) == 1 && GetRgnBox( region, &box ) == NULLREGION;
+    DeleteObject( region );
+    return ret;
 }
 
 static void mark_paras( ME_TextEditor *editor, ME_Paragraph *first, ME_Paragraph *last )
@@ -271,7 +286,7 @@ static LRESULT format_range( ME_TextEditor *editor, FORMATRANGE *fr, BOOL draw, 
     begin_target_layout( editor, target, max( rect.right - rect.left, 0 ), max( rect.bottom - rect.top, 0 ), &layout );
     found = layout_slice( editor, &layout, &range, rect.bottom - rect.top, &slice );
     ME_DestroyContext( &layout.context );
-    if (found && draw && fr->hdc)
+    if (found && draw && fr->hdc && !is_clip_empty( fr->hdc ))
         draw_slice( editor, &layout, fr->hdc, &rect, &slice, band ? &band_rect : NULL );
     end_target_layout( editor, &layout );
 
