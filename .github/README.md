@@ -36,9 +36,26 @@ Save the DLL as `riched20.dll` next to the program's `.exe`, and tell Wine to pr
 
 To undo it, delete the DLL and the registry value. The DLLs are built from current Wine sources, so use a recent Wine.
 
+## Other fixes in this fork
+
+These are bugs in stock Wine that made printed or previewed text wrong:
+
+- Letters kept their old spacing after zooming, and switching the zoom off didn't update the layout.
+- Lines with a negative right indent, common in documents from Word, ran past the edge of the page.
+- Saving as RTF swapped the left and first line indents.
+- Saving as RTF lost the font family and pitch, so a font that isn't installed could get a different substitute after
+  loading. Report engines that copy the text of a page could then lose its last lines.
+- Saved RTF could turn bold when it was loaded into a control with a bold default font.
+
 ## Known limitations
 
 - A range that starts or ends in the middle of a line draws the whole line.
 - Tables and some RTF lists look different from Windows.
+- Text can be missing when a program draws into an old-style Windows metafile (WMF). Enhanced metafiles (EMF), bitmaps
+  and printers work.
+- Line and page breaks can differ from Windows, for example if a font isn't installed or has a size like 9.5 pt. **Compare
+  important printouts with the original document.**
+- Real-world testing is limited to one 32-bit program that prints through FastReport. The 64-bit DLL was only tried with
+  test programs, and the ARM64 DLL only with Wine's own tests.
 
 Wine is licensed under the LGPL 2.1 or later, and so is this patch. See `LICENSE` and `COPYING.LIB`.
