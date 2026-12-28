@@ -5783,6 +5783,92 @@ static int CALLBACK count_records(HDC hdc, HANDLETABLE *table, const ENHMETARECO
     return 1;
 }
 
+struct rtf_buffer
+{
+    char data[2048];
+    int pos, len;
+};
+
+static DWORD CALLBACK read_rtf(DWORD_PTR cookie, BYTE *data, LONG size, LONG *done)
+{
+    struct rtf_buffer *buffer = (struct rtf_buffer *)cookie;
+
+    *done = min(size, buffer->len - buffer->pos);
+    memcpy(data, buffer->data + buffer->pos, *done);
+    buffer->pos += *done;
+    return 0;
+}
+
+static DWORD CALLBACK write_rtf(DWORD_PTR cookie, BYTE *data, LONG size, LONG *done)
+{
+    struct rtf_buffer *buffer = (struct rtf_buffer *)cookie;
+
+    *done = min(size, (int)sizeof(buffer->data) - buffer->len);
+    memcpy(buffer->data + buffer->len, data, *done);
+    buffer->len += *done;
+    return 0;
+}
+
+/* Indents, including the negative ones that are common in documents from Word */
+static void test_indents_local(void)
+{
+    static const struct { int left, first, right; } tests[] =
+    {
+        { 0, 0, -545 }, { -540, 0, -545 }, { 540, 0, -545 }, { 540, -540, 0 }, { 300, 200, 100 }, { -540, 300, 0 },
+    };
+    struct rtf_buffer buffer;
+    EDITSTREAM es = {0};
+    PARAFORMAT2 pf;
+    HWND hwnd;
+    int i, j, lines = 0, ret;
+
+    for (i = 0; i < ARRAY_SIZE(tests); i++)
+    {
+        winetest_push_context("test %d", i);
+        hwnd = CreateWindowA(RICHEDIT_CLASS20A, NULL, ES_MULTILINE | WS_POPUP, 0, 0, 300, 300, NULL, NULL,
+                             hmoduleRichEdit, NULL);
+        sprintf(buffer.data, "{\\rtf1{\\fonttbl{\\f0 Tahoma;}}\\pard\\li%d\\fi%d\\ri%d\\plain\\f0\\fs20 ",
+                tests[i].left, tests[i].first, tests[i].right);
+        for (j = 0; j < 40; j++) strcat(buffer.data, "word ");
+        strcat(buffer.data, "\\par}");
+        buffer.len = strlen(buffer.data);
+        buffer.pos = 0;
+        es.dwCookie = (DWORD_PTR)&buffer;
+        es.pfnCallback = read_rtf;
+        SendMessageA(hwnd, EM_STREAMIN, SF_RTF, (LPARAM)&es);
+
+        /* Negative right indents don't make the lines longer than the control */
+        ret = SendMessageA(hwnd, EM_GETLINECOUNT, 0, 0);
+        for (j = 1; j < ret - 1; j++)
+        {
+            POINTL pt;
+            SendMessageA(hwnd, EM_POSFROMCHAR, (WPARAM)&pt, SendMessageA(hwnd, EM_LINEINDEX, j, 0) - 2);
+            ok(pt.x < 300, "line %d reaches %ld\n", j, pt.x);
+        }
+        if (!i) lines = ret;
+        else if (i == 1) ok(ret == lines, "got %d lines, expected %d\n", ret, lines);
+
+        for (j = 0; j < 3; j++)
+        {
+            memset(&pf, 0, sizeof(pf));
+            pf.cbSize = sizeof(pf);
+            SendMessageA(hwnd, EM_SETSEL, 0, 0);
+            SendMessageA(hwnd, EM_GETPARAFORMAT, 0, (LPARAM)&pf);
+            ok(pf.dxStartIndent == tests[i].left + tests[i].first, "%d: got start %ld\n", j, pf.dxStartIndent);
+            ok(pf.dxOffset == -tests[i].first, "%d: got offset %ld\n", j, pf.dxOffset);
+            ok(pf.dxRightIndent == tests[i].right, "%d: got right %ld\n", j, pf.dxRightIndent);
+
+            buffer.pos = buffer.len = 0;
+            es.pfnCallback = write_rtf;
+            SendMessageA(hwnd, EM_STREAMOUT, SF_RTF, (LPARAM)&es);
+            es.pfnCallback = read_rtf;
+            SendMessageA(hwnd, EM_STREAMIN, SF_RTF, (LPARAM)&es);
+        }
+        DestroyWindow(hwnd);
+        winetest_pop_context();
+    }
+}
+
 /* Local tests for the EM_FORMATRANGE patch */
 static void test_format_range_local(void)
 {
@@ -5976,6 +6062,7 @@ static void test_EM_FORMATRANGE(void)
   DestroyWindow(hwndRichEdit);
 
   test_format_range_local();
+  test_indents_local();
 }
 
 static int nCallbackCount = 0;

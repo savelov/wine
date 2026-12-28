@@ -660,10 +660,12 @@ static BOOL stream_out_para_props( ME_TextEditor *editor, ME_OutStream *pStream,
   if (!(editor->bEmulateVersion10 && /* v1.0 - 3.0 */
         fmt->dwMask & PFM_TABLE && fmt->wEffects & PFE_TABLE))
   {
+    /* dxStartIndent is the position of the first line, and dxOffset the distance
+     * from there to the other lines. In RTF it's the other way round. */
+    if (fmt->dxStartIndent + fmt->dxOffset)
+      sprintf(props + strlen(props), "\\li%ld", fmt->dxStartIndent + fmt->dxOffset);
     if (fmt->dxOffset)
-      sprintf(props + strlen(props), "\\li%ld", fmt->dxOffset);
-    if (fmt->dxStartIndent)
-      sprintf(props + strlen(props), "\\fi%ld", fmt->dxStartIndent);
+      sprintf(props + strlen(props), "\\fi%ld", -fmt->dxOffset);
     if (fmt->dxRightIndent)
       sprintf(props + strlen(props), "\\ri%ld", fmt->dxRightIndent);
     if (fmt->dwMask & PFM_TABSTOPS) {

@@ -869,6 +869,7 @@ static void ME_WrapTextParagraph( ME_TextEditor *editor, ME_Context *c, ME_Parag
 
     if (wc.nFirstMargin < 0) wc.nFirstMargin = 0;
     if (wc.nLeftMargin < 0) wc.nLeftMargin = 0;
+    if (wc.nRightMargin < 0) wc.nRightMargin = 0;
   }
   if (c->editor->bEmulateVersion10 && /* v1.0 - 3.0 */
       para->fmt.dwMask & PFM_TABLE && para->fmt.wEffects & PFE_TABLE)
