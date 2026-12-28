@@ -21,6 +21,7 @@ jobs:
     timeout-minutes: 60
     env:
       GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }} # otherwise gh picks the upstream remote
     steps:
       - uses: actions/checkout@v5
         with:
@@ -35,12 +36,12 @@ jobs:
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git remote add upstream https://github.com/wine-mirror/wine.git
           git fetch --no-tags --filter=blob:none upstream master
-          before=$(git rev-parse HEAD)
+          published=$(gh release view riched20-latest --json targetCommitish --jq .targetCommitish || true)
           if ! git merge --no-edit -m "Merge upstream Wine $(git rev-parse --short upstream/master)" upstream/master; then
             git diff --name-only --diff-filter=U | sed 's/^/conflict: /'
             exit 1
           fi
-          if [ "$before" = "$(git rev-parse HEAD)" ] && [ "$GITHUB_EVENT_NAME" = schedule ]; then
+          if [ "$published" = "$(git rev-parse HEAD)" ] && [ "$GITHUB_EVENT_NAME" = schedule ]; then
             echo "build=no" >> "$GITHUB_OUTPUT"
           else
             echo "build=yes" >> "$GITHUB_OUTPUT"
@@ -88,6 +89,6 @@ jobs:
         if: failure()
         run: |
           title='Automatic upstream merge, build or test failed'
-          body="Nothing was pushed or published by this run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          body="No new DLLs were published by this run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           number=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
           if [ -n "$number" ]; then gh issue comment "$number" --body "$body"; else gh issue create --title "$title" --body "$body"; fi
