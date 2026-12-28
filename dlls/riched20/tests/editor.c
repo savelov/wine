@@ -5869,6 +5869,57 @@ static void test_indents_local(void)
     }
 }
 
+/* Saving and loading must not change the size of the text, because report
+ * engines copy the text of a page after they have measured it. */
+static void test_rtf_copy_local(void)
+{
+    static const char rtf[] = "{\\rtf1{\\fonttbl{\\f0\\froman\\fprq2\\fcharset204 Missing Font;}{\\f1\\fswiss Other Font;}}"
+                              "\\pard\\plain\\f0\\fs19 first paragraph\\par\\f1\\fs20 second paragraph\\par}";
+    struct rtf_buffer buffer;
+    EDITSTREAM es = {0};
+    CHARFORMAT2A cf;
+    HWND hwnd;
+    int i;
+
+    hwnd = new_richedit(NULL);
+    memset(&cf, 0, sizeof(cf));
+    cf.cbSize = sizeof(cf);
+    cf.dwMask = CFM_BOLD;
+    cf.dwEffects = CFE_BOLD;
+    SendMessageA(hwnd, EM_SETCHARFORMAT, SCF_DEFAULT, (LPARAM)&cf);
+
+    strcpy(buffer.data, rtf);
+    buffer.len = strlen(rtf);
+    es.dwCookie = (DWORD_PTR)&buffer;
+    for (i = 0; i < 3; i++)
+    {
+        winetest_push_context("copy %d", i);
+        buffer.pos = 0;
+        es.pfnCallback = read_rtf;
+        SendMessageA(hwnd, EM_STREAMIN, SF_RTF, (LPARAM)&es);
+
+        memset(&cf, 0, sizeof(cf));
+        cf.cbSize = sizeof(cf);
+        SendMessageA(hwnd, EM_SETSEL, 0, 5);
+        SendMessageA(hwnd, EM_GETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
+        ok(!strcmp(cf.szFaceName, "Missing Font"), "got face %s\n", cf.szFaceName);
+        ok(cf.bPitchAndFamily == (FF_ROMAN | VARIABLE_PITCH), "got family %#x\n", cf.bPitchAndFamily);
+        ok(cf.yHeight == 190, "got height %ld\n", cf.yHeight);
+        ok(!(cf.dwEffects & CFE_BOLD), "text is bold\n");
+
+        SendMessageA(hwnd, EM_SETSEL, 16, 20);
+        SendMessageA(hwnd, EM_GETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
+        ok(cf.bPitchAndFamily == FF_SWISS, "got family %#x\n", cf.bPitchAndFamily);
+
+        buffer.len = 0;
+        es.pfnCallback = write_rtf;
+        SendMessageA(hwnd, EM_SETSEL, 0, -1);
+        SendMessageA(hwnd, EM_STREAMOUT, SF_RTF | (i ? SFF_SELECTION : 0), (LPARAM)&es);
+        winetest_pop_context();
+    }
+    DestroyWindow(hwnd);
+}
+
 /* Local tests for the EM_FORMATRANGE patch */
 static void test_format_range_local(void)
 {
@@ -6063,6 +6114,7 @@ static void test_EM_FORMATRANGE(void)
 
   test_format_range_local();
   test_indents_local();
+  test_rtf_copy_local();
 }
 
 static int nCallbackCount = 0;

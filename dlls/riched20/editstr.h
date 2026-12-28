@@ -371,6 +371,7 @@ typedef enum {
 typedef struct tagME_FontTableItem {
   BYTE bCharSet;
   WCHAR *szFaceName;
+  BYTE bPitchAndFamily;
 } ME_FontTableItem;
 
 

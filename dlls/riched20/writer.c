@@ -246,6 +246,7 @@ static void add_font_to_fonttbl( ME_OutStream *stream, ME_Style *style )
         if (i == stream->nFontTblLen && i < STREAMOUT_FONTTBL_SIZE)
         {
             table[i].bCharSet = charset;
+            table[i].bPitchAndFamily = fmt->bPitchAndFamily;
             table[i].szFaceName = face;
             stream->nFontTblLen++;
         }
@@ -354,13 +355,18 @@ static BOOL stream_out_font_and_colour_tbls( ME_OutStream *pStream, ME_Run *firs
     return FALSE;
   
   for (i = 0; i < pStream->nFontTblLen; i++) {
-    if (table[i].bCharSet != DEFAULT_CHARSET) {
-      if (!ME_StreamOutPrint(pStream, "{\\f%u\\fcharset%u ", i, table[i].bCharSet))
-        return FALSE;
-    } else {
-      if (!ME_StreamOutPrint(pStream, "{\\f%u ", i))
-        return FALSE;
-    }
+    /* The family and pitch select the substitute if the font isn't installed */
+    static const char * const families[] = { "", "\\froman", "\\fswiss", "\\fmodern", "\\fscript", "\\fdecor" };
+    BYTE family = table[i].bPitchAndFamily >> 4, pitch = table[i].bPitchAndFamily & 3;
+
+    if (!ME_StreamOutPrint(pStream, "{\\f%u%s", i, family < ARRAY_SIZE(families) ? families[family] : ""))
+      return FALSE;
+    if (pitch && !ME_StreamOutPrint(pStream, "\\fprq%u", pitch))
+      return FALSE;
+    if (table[i].bCharSet != DEFAULT_CHARSET && !ME_StreamOutPrint(pStream, "\\fcharset%u", table[i].bCharSet))
+      return FALSE;
+    if (!ME_StreamOutPrint(pStream, " "))
+      return FALSE;
     if (!ME_StreamOutRTFText(pStream, table[i].szFaceName, -1))
       return FALSE;
     if (!ME_StreamOutPrint(pStream, ";}"))
@@ -1011,7 +1017,9 @@ static BOOL ME_StreamOutRTF(ME_TextEditor *editor, ME_OutStream *pStream,
 
   /* TODO: stylesheet table */
 
-  if (!ME_StreamOutPrint(pStream, "{\\*\\generator Wine Riched20 2.0;}\r\n"))
+  /* Only differences to cur_fmt are written, so don't let the reader start with
+   * the default format of the control, which can be bold for example. */
+  if (!ME_StreamOutPrint(pStream, "{\\*\\generator Wine Riched20 2.0;}\r\n\\plain\r\n"))
     return FALSE;
 
   /* TODO: information group */
