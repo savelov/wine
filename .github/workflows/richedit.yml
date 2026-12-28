@@ -12,20 +12,26 @@ permissions:
   issues: write
 
 concurrency:
-  group: richedit
+  group: richedit-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }} # otherwise gh picks the upstream remote
+
 jobs:
-  merge-build-test:
+  merge:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }} # otherwise gh picks the upstream remote
+    timeout-minutes: 15
+    outputs:
+      build: ${{ steps.merge.outputs.build }}
+      sha: ${{ steps.merge.outputs.sha }}
+      upstream: ${{ steps.merge.outputs.upstream }}
+      version: ${{ steps.merge.outputs.version }}
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: formatrange
+          ref: ${{ github.event_name == 'push' && github.ref || 'formatrange' }}
           fetch-depth: 0
           filter: blob:none
 
@@ -41,14 +47,28 @@ jobs:
             git diff --name-only --diff-filter=U | sed 's/^/conflict: /'
             exit 1
           fi
-          if [ "$published" = "$(git rev-parse HEAD)" ] && [ "$GITHUB_EVENT_NAME" = schedule ]; then
-            echo "build=no" >> "$GITHUB_OUTPUT"
-          else
-            echo "build=yes" >> "$GITHUB_OUTPUT"
-          fi
+          {
+            echo "sha=$(git rev-parse HEAD)"
+            echo "upstream=$(git rev-parse upstream/master)"
+            echo "version=$(cat VERSION)"
+            if [ "$published" = "$(git rev-parse HEAD)" ] && [ "$GITHUB_EVENT_NAME" = schedule ]; then echo build=no; else echo build=yes; fi
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Hand the merge to the build jobs
+        if: steps.merge.outputs.build == 'yes'
+        run: git push --force origin "HEAD:refs/heads/ci-candidate"
+
+  x86:
+    needs: merge
+    if: needs.merge.outputs.build == 'yes'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.merge.outputs.sha }}
 
       - name: Install tools and Wine
-        if: steps.merge.outputs.build == 'yes'
         run: |
           sudo dpkg --add-architecture i386
           sudo mkdir -pm755 /etc/apt/keyrings
@@ -60,33 +80,120 @@ jobs:
           wine --version
 
       - name: Build
-        if: steps.merge.outputs.build == 'yes'
         run: |
           mkdir -p "$RUNNER_TEMP/build" && cd "$RUNNER_TEMP/build"
           "$GITHUB_WORKSPACE/configure" --enable-archs=i386,x86_64 --without-x --without-freetype
           make -j"$(nproc)" dlls/riched20/{i386,x86_64}-windows/riched20.dll dlls/riched20/tests/{i386,x86_64}-windows/riched20_test.exe
 
       - name: Test
-        if: steps.merge.outputs.build == 'yes'
-        run: .github/richedit/run-tests.sh "$RUNNER_TEMP/build" "$RUNNER_TEMP/test"
+        run: .github/richedit/run-tests.sh "$RUNNER_TEMP/build" "$RUNNER_TEMP/test" i386 x86_64
+
+      - name: Export the DLLs
+        run: |
+          mkdir dist
+          for arch in i386 x86_64; do
+            python3 .github/richedit/export-dll.py "$RUNNER_TEMP/build/dlls/riched20/$arch-windows/riched20.dll" "dist/riched20-$arch.dll"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: riched20-x86
+          path: dist/
+
+  arm64:
+    needs: merge
+    if: needs.merge.outputs.build == 'yes'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.merge.outputs.sha }}
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends flex bison gcc clang lld llvm xvfb xauth pkg-config \
+            libfreetype-dev libfontconfig-dev libx11-dev libxext-dev libxrandr-dev libxrender-dev libxcursor-dev \
+            libxi-dev libxfixes-dev libxcomposite-dev libxinerama-dev libxxf86vm-dev
+
+      # WineHQ has no ARM64 packages, so the Wine that runs the tests is built here once per Wine version
+      - name: Look for a cached Wine
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/wine-arm64
+          key: wine-arm64-v1-${{ needs.merge.outputs.version }}
+
+      - name: Build Wine for running the tests
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/wine" && cd "$RUNNER_TEMP/wine"
+          "$GITHUB_WORKSPACE/configure" --prefix="$HOME/wine-arm64" --enable-archs=aarch64 --disable-tests
+          make -j"$(nproc)" > make.log 2>&1 || { tail -50 make.log; exit 1; }
+          make install-lib > /dev/null
+
+      - uses: actions/cache/save@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: ~/wine-arm64
+          key: wine-arm64-v1-${{ needs.merge.outputs.version }}
+
+      - name: Build
+        run: |
+          mkdir -p "$RUNNER_TEMP/build" && cd "$RUNNER_TEMP/build"
+          "$GITHUB_WORKSPACE/configure" --enable-archs=aarch64 --without-x --without-freetype
+          make -j"$(nproc)" dlls/riched20/aarch64-windows/riched20.dll dlls/riched20/tests/aarch64-windows/riched20_test.exe
+
+      - name: Test
+        run: |
+          export PATH="$HOME/wine-arm64/bin:$PATH"
+          wine --version
+          .github/richedit/run-tests.sh "$RUNNER_TEMP/build" "$RUNNER_TEMP/test" aarch64
+
+      - name: Export the DLL
+        run: |
+          mkdir dist
+          python3 .github/richedit/export-dll.py "$RUNNER_TEMP/build/dlls/riched20/aarch64-windows/riched20.dll" dist/riched20-arm64.dll
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: riched20-arm64
+          path: dist/
+
+  publish:
+    needs: [merge, x86, arm64]
+    if: github.ref_name == 'formatrange'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      SHA: ${{ needs.merge.outputs.sha }}
+      UPSTREAM: ${{ needs.merge.outputs.upstream }}
+      VERSION: ${{ needs.merge.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          path: dist
+          merge-multiple: true
 
       - name: Push the merge and publish the DLLs
-        if: steps.merge.outputs.build == 'yes'
         run: |
-          git push origin HEAD:formatrange
-          git push origin upstream/master:refs/heads/master
-          mkdir "$RUNNER_TEMP/dist"
-          for arch in i386 x86_64; do
-            python3 .github/richedit/export-dll.py "$RUNNER_TEMP/build/dlls/riched20/$arch-windows/riched20.dll" "$RUNNER_TEMP/dist/riched20-$arch.dll"
-          done
-          (cd "$RUNNER_TEMP/dist" && sha256sum *.dll > SHA256SUMS)
+          gh api -X PATCH "repos/$GH_REPO/git/refs/heads/formatrange" -f sha="$SHA" --silent
+          gh api -X PATCH "repos/$GH_REPO/git/refs/heads/master" -f sha="$UPSTREAM" --silent
+          cd dist
+          ls -l riched20-i386.dll riched20-x86_64.dll riched20-arm64.dll
+          sha256sum *.dll > SHA256SUMS
           gh release delete riched20-latest --yes --cleanup-tag 2>/dev/null || true
-          gh release create riched20-latest "$RUNNER_TEMP"/dist/* --target "$(git rev-parse HEAD)" \
-            --title "Patched riched20 ($(cat VERSION), $(date -u +%F))" \
-            --notes "Built from $(git rev-parse HEAD). Unofficial, not from WineHQ. See the README for installation."
+          gh release create riched20-latest * --target "$SHA" \
+            --title "Patched riched20 ($VERSION, $(date -u +%F))" \
+            --notes "Built from $SHA. Unofficial, not from WineHQ. See the README for installation."
 
+  report:
+    needs: [merge, x86, arm64, publish]
+    if: failure() && github.ref_name == 'formatrange'
+    runs-on: ubuntu-24.04
+    steps:
       - name: Report a failure
-        if: failure()
         run: |
           title='Automatic upstream merge, build or test failed'
           body="No new DLLs were published by this run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

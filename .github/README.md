@@ -11,15 +11,26 @@ rich text, for example through FastReport. In stock Wine they are stubs, so such
 
 - `formatrange`: Wine plus the patch, mostly in `dlls/riched20/format.c`
 - `master`: unmodified copy of upstream
+- `ci-candidate`: the merge that CI is testing or tested last
 
-Once a day CI merges upstream, builds `riched20`, and runs Wine's own riched20 tests on it (32- and 64-bit). The merge is
-pushed and new DLLs are published only if all of that succeeds.
+Once a day CI merges upstream, builds `riched20` for 32-bit x86, 64-bit x86 and ARM64, and runs Wine's own riched20 tests
+on each of them, ARM64 on a real ARM64 machine. The merge is pushed and new DLLs are published only if all of that
+succeeds.
 
 ## Using the DLL for one program
 
-Download `riched20-i386.dll` (32-bit programs) or `riched20-x86_64.dll` (64-bit programs) from the
-[latest release](../../releases/tag/riched20-latest), save it as `riched20.dll` next to the program's `.exe`, and tell
-Wine to prefer it for that program:
+Download the DLL for the program from the [latest release](../../releases/tag/riched20-latest). What counts is the type of
+the program, not of the computer (`file program.exe` shows it):
+
+| Program | DLL |
+|---|---|
+| 32-bit x86 (`PE32`, Intel i386) | `riched20-i386.dll` |
+| 64-bit x86 (`PE32+`, x86-64) | `riched20-x86_64.dll` |
+| ARM64 (`PE32+`, Aarch64) | `riched20-arm64.dll` |
+
+x86 programs that run on an ARM64 computer through an emulator should need the x86 DLLs too, but that is untested.
+
+Save the DLL as `riched20.dll` next to the program's `.exe`, and tell Wine to prefer it for that program:
 
     wine reg add 'HKCU\Software\Wine\AppDefaults\program.exe\DllOverrides' /v riched20 /d native,builtin /f
 

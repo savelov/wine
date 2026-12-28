@@ -1,6 +1,7 @@
 #!/bin/bash
-# Usage: run-tests.sh <build dir> <work dir>
-# Runs the riched20 tests against the freshly built DLL inside an installed Wine, both architectures in parallel.
+# Usage: run-tests.sh <build dir> <work dir> [arch...]
+# Runs the riched20 tests against the freshly built DLL inside an installed Wine, all architectures in parallel.
+# The default is i386 and x86_64.
 #
 # Each architecture uses a single X display from creating the prefix to the last test, and Wine is shut down between
 # the steps. Otherwise a test can join a session whose explorer.exe is stuck on a display that no longer exists, and
@@ -15,7 +16,8 @@ stop_wine()
 
 run_arch()
 {
-    local arch=$1 dir=$2 t log rc=0 attempt status
+    local arch=$1 dir=system32 t log rc=0 attempt status
+    [ $arch = i386 ] && dir=syswow64
     export WINEPREFIX=$work/prefix-$arch
     WINEDEBUG=-all timeout 120 wineboot -i >/dev/null 2>&1
     stop_wine
@@ -40,12 +42,15 @@ run_arch()
     return $rc
 }
 
-build=$(realpath "$1"); mkdir -p "$2"; work=$(realpath "$2"); here=$(dirname "$(realpath "$0")")
+build=$(realpath "$1"); mkdir -p "$2"; work=$(realpath "$2"); here=$(dirname "$(realpath "$0")"); shift 2
 export WINEDLLOVERRIDES="mscoree,mshtml=;riched20=n" LC_ALL=C.UTF-8
 
-if [ $# -eq 4 ]; then run_arch "$3" "$4"; exit; fi # called by xvfb-run below
+if [ -n "${RICHEDIT_ARCH-}" ]; then run_arch "$RICHEDIT_ARCH"; exit; fi # called by xvfb-run below
 
-xvfb-run -a "$0" "$build" "$work" i386 syswow64 & a=$!
-xvfb-run -a "$0" "$build" "$work" x86_64 system32 & b=$!
-ret=0; wait $a || ret=1; wait $b || ret=1
+[ $# -gt 0 ] || set -- i386 x86_64
+pids=()
+for arch in "$@"; do
+    RICHEDIT_ARCH=$arch xvfb-run -a "$here/run-tests.sh" "$build" "$work" & pids+=($!)
+done
+ret=0; for pid in "${pids[@]}"; do wait $pid || ret=1; done
 exit $ret
