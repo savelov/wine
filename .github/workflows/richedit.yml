@@ -1,0 +1,93 @@
+name: richedit
+
+on:
+  schedule:
+    - cron: '23 4 * * *'
+  push:
+    branches: [formatrange]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: richedit
+  cancel-in-progress: false
+
+jobs:
+  merge-build-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: formatrange
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Merge upstream
+        id: merge
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git remote add upstream https://github.com/wine-mirror/wine.git
+          git fetch --no-tags --filter=blob:none upstream master
+          before=$(git rev-parse HEAD)
+          if ! git merge --no-edit -m "Merge upstream Wine $(git rev-parse --short upstream/master)" upstream/master; then
+            git diff --name-only --diff-filter=U | sed 's/^/conflict: /'
+            exit 1
+          fi
+          if [ "$before" = "$(git rev-parse HEAD)" ] && [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            echo "build=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=yes" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install tools and Wine
+        if: steps.merge.outputs.build == 'yes'
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo mkdir -pm755 /etc/apt/keyrings
+          sudo wget -qO /etc/apt/keyrings/winehq-archive.key https://dl.winehq.org/wine-builds/winehq.key
+          sudo wget -qNP /etc/apt/sources.list.d/ https://dl.winehq.org/wine-builds/ubuntu/dists/noble/winehq-noble.sources
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends flex bison gcc-mingw-w64-i686 gcc-mingw-w64-x86-64 xvfb xauth
+          sudo apt-get install -qy --install-recommends winehq-devel
+          wine --version
+
+      - name: Build
+        if: steps.merge.outputs.build == 'yes'
+        run: |
+          mkdir -p "$RUNNER_TEMP/build" && cd "$RUNNER_TEMP/build"
+          "$GITHUB_WORKSPACE/configure" --enable-archs=i386,x86_64 --without-x --without-freetype
+          make -j"$(nproc)" dlls/riched20/{i386,x86_64}-windows/riched20.dll dlls/riched20/tests/{i386,x86_64}-windows/riched20_test.exe
+
+      - name: Test
+        if: steps.merge.outputs.build == 'yes'
+        run: .github/richedit/run-tests.sh "$RUNNER_TEMP/build" "$RUNNER_TEMP/test"
+
+      - name: Push the merge and publish the DLLs
+        if: steps.merge.outputs.build == 'yes'
+        run: |
+          git push origin HEAD:formatrange
+          git push origin upstream/master:refs/heads/master
+          mkdir "$RUNNER_TEMP/dist"
+          for arch in i386 x86_64; do
+            python3 .github/richedit/export-dll.py "$RUNNER_TEMP/build/dlls/riched20/$arch-windows/riched20.dll" "$RUNNER_TEMP/dist/riched20-$arch.dll"
+          done
+          (cd "$RUNNER_TEMP/dist" && sha256sum *.dll > SHA256SUMS)
+          gh release delete riched20-latest --yes --cleanup-tag 2>/dev/null || true
+          gh release create riched20-latest "$RUNNER_TEMP"/dist/* --target "$(git rev-parse HEAD)" \
+            --title "Patched riched20 ($(cat VERSION), $(date -u +%F))" \
+            --notes "Built from $(git rev-parse HEAD). Unofficial, not from WineHQ. See the README for installation."
+
+      - name: Report a failure
+        if: failure()
+        run: |
+          title='Automatic upstream merge, build or test failed'
+          body="Nothing was pushed or published by this run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          number=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
+          if [ -n "$number" ]; then gh issue comment "$number" --body "$body"; else gh issue create --title "$title" --body "$body"; fi
