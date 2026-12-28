@@ -701,6 +701,7 @@ struct x11drv_win_data
     Pixmap         icon_mask;
     unsigned long *icon_bits;
     unsigned int   icon_size;
+    HWND           modal_for;      /* window that is blocked by this modal dialog, if the owner is invisible */
     Time           user_time;
 
     struct window_state desired_state; /* window state tracking the desired / win32 state */

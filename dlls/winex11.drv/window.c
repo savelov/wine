@@ -1094,6 +1094,32 @@ static void window_set_net_wm_icon( struct x11drv_win_data *data, const void *ic
 }
 
 /***********************************************************************
+ *              get_modal_blocked_window
+ *
+ * All windows of Delphi applications are owned by an empty application window,
+ * so the window manager can't know which window a modal dialog belongs to, and
+ * raises the blocked window above the dialog when it's clicked. Find that window.
+ */
+static HWND get_modal_blocked_window( HWND hwnd )
+{
+    HWND owner = NtUserGetWindowRelative( hwnd, GW_OWNER ), next = hwnd;
+    DWORD style = NtUserGetWindowLongW( hwnd, GWL_STYLE );
+    RECT rect;
+
+    if (!owner || (style & WS_DISABLED)) return 0;
+    if (!NtUserGetWindowRect( owner, &rect, NtUserGetDpiForWindow( owner ) ) || !IsRectEmpty( &rect )) return 0;
+
+    while ((next = NtUserGetWindowRelative( next, GW_HWNDNEXT )))
+    {
+        style = NtUserGetWindowLongW( next, GWL_STYLE );
+        if ((style & (WS_VISIBLE | WS_DISABLED | WS_MINIMIZE)) != (WS_VISIBLE | WS_DISABLED)) continue;
+        if (NtUserGetWindowRelative( next, GW_OWNER ) == owner) return next;
+    }
+    return 0;
+}
+
+
+/***********************************************************************
  *              set_style_hints
  */
 static void set_style_hints( struct x11drv_win_data *data, DWORD style, DWORD ex_style )
@@ -1111,7 +1137,8 @@ static void set_style_hints( struct x11drv_win_data *data, DWORD style, DWORD ex
 
     if (owner_win)
     {
-        XSetTransientForHint( data->display, data->whole_window, owner_win );
+        Window modal_win = data->modal_for ? X11DRV_get_whole_window( data->modal_for ) : 0;
+        XSetTransientForHint( data->display, data->whole_window, modal_win ? modal_win : owner_win );
         group_leader = owner_win;
     }
 
@@ -1608,6 +1635,7 @@ static void window_set_wm_state( struct x11drv_win_data *data, UINT new_state, B
     case MAKELONG(WithdrawnState, IconicState):
     case MAKELONG(WithdrawnState, NormalState):
         remove_startup_notification( data );
+        data->modal_for = get_modal_blocked_window( data->hwnd );
         set_wm_hints( data );
         update_net_wm_states( data );
         sync_window_style( data );
