@@ -36,6 +36,20 @@ Save the DLL as `riched20.dll` next to the program's `.exe`, and tell Wine to pr
 
 To undo it, delete the DLL and the registry value. The DLLs are built from current Wine sources, so use a recent Wine.
 
+## Tested programs
+
+Tested by hand on an x86-64 PC with Wine 12.0-rc3. Only the feature that is broken in stock Wine was checked, and the
+results weren't compared with Windows. These programs are not part of the CI tests.
+
+| Program | Type | Stock Wine | With this DLL |
+|---|---|---|---|
+| SAMO-Soft TourAgent SQLNet 5.3.1 (FastReport 2.x) | 32-bit | Reports with rich text loop forever | Contracts are previewed and printed |
+| FastReport sample from [bug 51043](https://bugs.winehq.org/show_bug.cgi?id=51043) | 64-bit | Freezes | The report opens |
+| [RWordPad](https://github.com/katahiromz/RWordPad) 2024-05-16 | 64-bit | Print preview is blank | Print preview shows the text |
+| Wine's own WordPad | 64-bit | Print preview is blank | Print preview shows the text |
+| [Graph](https://www.padowan.dk/download/) 4.4.2 ([bug 18023](https://bugs.winehq.org/show_bug.cgi?id=18023)) | 32-bit | Labels are invisible | Labels are visible |
+| Kremlin 2.21 installer ([bug 6254](https://bugs.winehq.org/show_bug.cgi?id=6254)) | 32-bit | Loops forever at the start | The welcome page opens |
+
 ## Other fixes in this fork
 
 These are bugs in stock Wine that made printed or previewed text wrong:
@@ -55,7 +69,7 @@ These are bugs in stock Wine that made printed or previewed text wrong:
   and printers work.
 - Line and page breaks can differ from Windows, for example if a font isn't installed or has a size like 9.5 pt. **Compare
   important printouts with the original document.**
-- Real-world testing is limited to one 32-bit program that prints through FastReport. The 64-bit DLL was only tried with
-  test programs, and the ARM64 DLL only with Wine's own tests.
+- Only the programs listed above were tested, and only TourAgent in real use. The ARM64 DLL was only tested with Wine's own
+  tests, not with a real program.
 
 Wine is licensed under the LGPL 2.1 or later, and so is this patch. See `LICENSE` and `COPYING.LIB`.
