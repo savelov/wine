@@ -13,9 +13,9 @@ rich text, for example through FastReport. In stock Wine they are stubs, so such
 - `master`: unmodified copy of upstream
 - `ci-candidate`: the merge that CI is testing or tested last
 
-Once a day CI merges upstream, builds `riched20` for 32-bit x86, 64-bit x86 and ARM64, and runs Wine's own riched20 tests
-on each of them, ARM64 on a real ARM64 machine. The merge is pushed and new DLLs are published only if all of that
-succeeds.
+Once a day CI merges upstream, builds `riched20` for 32-bit x86, 64-bit x86 and ARM64, and tests each of them, ARM64 on a
+real ARM64 machine. It runs Wine's own riched20 tests, and opens a print preview in Wine's WordPad to check that all lines
+are drawn once and inside the margins. The merge is pushed and new DLLs are published only if all of that succeeds.
 
 ## Using the DLL for one program
 
@@ -39,7 +39,7 @@ To undo it, delete the DLL and the registry value. The DLLs are built from curre
 ## Tested programs
 
 Tested by hand on an x86-64 PC with Wine 12.0-rc3. Only the feature that is broken in stock Wine was checked, and the
-results weren't compared with Windows. These programs are not part of the CI tests.
+results weren't compared with Windows. Of these programs, CI only tests Wine's WordPad.
 
 | Program | Type | Stock Wine | With this DLL |
 |---|---|---|---|

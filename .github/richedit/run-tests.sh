@@ -24,7 +24,7 @@ run_arch()
     [ -d "$WINEPREFIX/drive_c/windows/$dir" ] || { echo "$arch: no prefix"; return 1; }
     python3 "$here/export-dll.py" "$build/dlls/riched20/$arch-windows/riched20.dll" "$WINEPREFIX/drive_c/windows/$dir/riched20.dll" || return 1
     cd "$WINEPREFIX" || return 1
-    for t in editor richole txtsrv; do
+    for t in editor richole txtsrv wordpad; do
         for attempt in 1 2; do # these tests use real windows, so allow one retry
             log=$work/$arch-$t-$attempt.log
             WINEDEBUG=+loaddll timeout 90 wine "$build/dlls/riched20/tests/$arch-windows/riched20_test.exe" $t >"$log" 2>&1
