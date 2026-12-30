@@ -75,7 +75,7 @@ jobs:
           sudo wget -qO /etc/apt/keyrings/winehq-archive.key https://dl.winehq.org/wine-builds/winehq.key
           sudo wget -qNP /etc/apt/sources.list.d/ https://dl.winehq.org/wine-builds/ubuntu/dists/noble/winehq-noble.sources
           sudo apt-get update -q
-          sudo apt-get install -qy --no-install-recommends flex bison gcc-mingw-w64-i686 gcc-mingw-w64-x86-64 xvfb xauth
+          sudo apt-get install -qy --no-install-recommends flex bison gcc-mingw-w64-i686 gcc-mingw-w64-x86-64 xvfb xauth weston libxkbregistry0
           sudo apt-get install -qy --install-recommends winehq-devel
           wine --version
 
@@ -113,9 +113,10 @@ jobs:
       - name: Install tools
         run: |
           sudo apt-get update -q
-          sudo apt-get install -qy --no-install-recommends flex bison gcc clang lld llvm xvfb xauth pkg-config \
+          sudo apt-get install -qy --no-install-recommends flex bison gcc clang lld llvm xvfb xauth weston pkg-config \
             libfreetype-dev libfontconfig-dev libx11-dev libxext-dev libxrandr-dev libxrender-dev libxcursor-dev \
-            libxi-dev libxfixes-dev libxcomposite-dev libxinerama-dev libxxf86vm-dev
+            libxi-dev libxfixes-dev libxcomposite-dev libxinerama-dev libxxf86vm-dev \
+            libwayland-dev libwayland-bin libxkbcommon-dev libxkbregistry-dev
 
       # WineHQ has no ARM64 packages, so the Wine that runs the tests is built here once per Wine version
       - name: Look for a cached Wine
@@ -123,13 +124,13 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/wine-arm64
-          key: wine-arm64-v1-${{ needs.merge.outputs.version }}
+          key: wine-arm64-v2-${{ needs.merge.outputs.version }}
 
       - name: Build Wine for running the tests
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
           mkdir -p "$RUNNER_TEMP/wine" && cd "$RUNNER_TEMP/wine"
-          "$GITHUB_WORKSPACE/configure" --prefix="$HOME/wine-arm64" --enable-archs=aarch64 --disable-tests
+          "$GITHUB_WORKSPACE/configure" --prefix="$HOME/wine-arm64" --enable-archs=aarch64 --disable-tests --with-x --with-wayland
           make -j"$(nproc)" > make.log 2>&1 || { tail -50 make.log; exit 1; }
           make install-lib > /dev/null
 
@@ -137,7 +138,7 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         with:
           path: ~/wine-arm64
-          key: wine-arm64-v1-${{ needs.merge.outputs.version }}
+          key: wine-arm64-v2-${{ needs.merge.outputs.version }}
 
       - name: Build
         run: |

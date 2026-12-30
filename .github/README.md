@@ -15,7 +15,8 @@ rich text, for example through FastReport. In stock Wine they are stubs, so such
 
 Once a day CI merges upstream, builds `riched20` for 32-bit x86, 64-bit x86 and ARM64, and tests each of them, ARM64 on a
 real ARM64 machine. It runs Wine's own riched20 tests, and opens a print preview in Wine's WordPad to check that all lines
-are drawn once and inside the margins. The merge is pushed and new DLLs are published only if all of that succeeds.
+are drawn once and inside the margins. Everything runs twice: with Wine's X11 driver, and with its Wayland driver on a
+Wayland compositor (Weston) without any X server or Xwayland. The merge is pushed and new DLLs are published only if all of that succeeds.
 
 ## Using the DLL for one program
 

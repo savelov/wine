@@ -1,9 +1,10 @@
 #!/bin/bash
 # Usage: run-tests.sh <build dir> <work dir> [arch...]
 # Runs the riched20 tests against the freshly built DLL inside an installed Wine, all architectures in parallel.
-# The default is i386 and x86_64.
+# The default is i386 and x86_64. RICHEDIT_DRIVERS selects the graphics drivers, the default is "x11 wayland".
 #
-# Each architecture uses a single X display from creating the prefix to the last test, and Wine is shut down between
+# x11 runs on Xvfb. wayland runs on Weston without a screen, with neither an X server nor Xwayland.
+# Each run uses a single display from creating the prefix to the last test, and Wine is shut down between
 # the steps. Otherwise a test can join a session whose explorer.exe is stuck on a display that no longer exists, and
 # hangs when it creates its first window.
 set -u
@@ -14,28 +15,66 @@ stop_wine()
     WINEDEBUG=-all timeout 20 wineserver -w
 }
 
+# Wine can't read the screen on Wayland, so wordpad.c deletes this file to get a new screenshot from Weston
+take_screenshots()
+{
+    export RICHEDIT_SCREENSHOT='C:\richedit-screenshot.png'
+    local file=$WINEPREFIX/drive_c/richedit-screenshot.png dir=$WINEPREFIX/screenshots
+    mkdir -p "$dir"
+    (
+        cd "$dir" || exit
+        export XDG_PICTURES_DIR=$dir
+        while sleep 0.05; do
+            [ -e "$file" ] && continue
+            weston-screenshooter && mv -f ./*.png "$file"
+        done
+    ) >"$work/screenshots-$name.log" 2>&1 &
+    screenshots=$!
+}
+
+start_weston()
+{
+    screenshots=
+    unset DISPLAY
+    export XDG_RUNTIME_DIR WAYLAND_DISPLAY=wayland-richedit
+    XDG_RUNTIME_DIR=$(mktemp -d) # short, because the path of a socket is limited to 107 characters
+    printf '[shell]\nbackground-color=0xff000000\npanel-position=none\n' > "$XDG_RUNTIME_DIR/weston.ini"
+    # --debug allows screenshots
+    weston --backend=headless --renderer=pixman --width=1280 --height=1024 --idle-time=0 --debug \
+        --config="$XDG_RUNTIME_DIR/weston.ini" --socket=$WAYLAND_DISPLAY >"$work/weston-$1.log" 2>&1 &
+    weston=$!
+    trap 'kill $screenshots $weston 2>/dev/null; wait; rm -rf "$XDG_RUNTIME_DIR"' EXIT
+    for _ in {1..50}; do [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] && return 0; sleep 0.2; done
+    echo "Weston didn't start"; cat "$work/weston-$1.log"
+    return 1
+}
+
 run_arch()
 {
-    local arch=$1 dir=system32 t log rc=0 attempt status
+    local arch=$1 driver=$2 name=$1-$2 dir=system32 t log rc=0 attempt status
     [ $arch = i386 ] && dir=syswow64
-    export WINEPREFIX=$work/prefix-$arch
+    [ $driver = wayland ] && { start_weston $name || return 1; }
+    export WINEPREFIX=$work/prefix-$name
     WINEDEBUG=-all timeout 120 wineboot -i >/dev/null 2>&1
     stop_wine
-    [ -d "$WINEPREFIX/drive_c/windows/$dir" ] || { echo "$arch: no prefix"; return 1; }
+    [ -d "$WINEPREFIX/drive_c/windows/$dir" ] || { echo "$name: no prefix"; return 1; }
     python3 "$here/export-dll.py" "$build/dlls/riched20/$arch-windows/riched20.dll" "$WINEPREFIX/drive_c/windows/$dir/riched20.dll" || return 1
     cd "$WINEPREFIX" || return 1
+    [ $driver = wayland ] && take_screenshots
     for t in editor richole txtsrv wordpad; do
         for attempt in 1 2; do # these tests use real windows, so allow one retry
-            log=$work/$arch-$t-$attempt.log
+            log=$work/$name-$t-$attempt.log
             WINEDEBUG=+loaddll timeout 90 wine "$build/dlls/riched20/tests/$arch-windows/riched20_test.exe" $t >"$log" 2>&1
             status=$?
             stop_wine
-            if [ $status -eq 0 ] && grep -aq 'tests executed' "$log" && grep -aqi 'riched20\.dll.*: native' "$log"; then
-                echo "PASS $arch $t (attempt $attempt): $(grep -a 'tests executed' "$log")"; continue 2
+            if [ $status -eq 0 ] && grep -aq 'tests executed' "$log" && grep -aqi 'riched20\.dll.*: native' "$log" &&
+               grep -aqi "wine$driver\.drv" "$log" && ! grep -aq nodrv_ "$log"; then
+                echo "PASS $name $t (attempt $attempt): $(grep -a 'tests executed' "$log")"; continue 2
             fi
-            echo "FAIL $arch $t (attempt $attempt): exit status $status (124 is a timeout)"
+            echo "FAIL $name $t (attempt $attempt): exit status $status (124 is a timeout)"
             grep -a 'Test failed\|succeeded inside todo\|Unhandled' "$log" | head -40
             echo "last lines of the log:"; tail -5 "$log"
+            [ $driver = wayland ] && tail -5 "$work/weston-$name.log" "$work/screenshots-$name.log"
         done
         rc=1
     done
@@ -45,12 +84,15 @@ run_arch()
 build=$(realpath "$1"); mkdir -p "$2"; work=$(realpath "$2"); here=$(dirname "$(realpath "$0")"); shift 2
 export WINEDLLOVERRIDES="mscoree,mshtml=;riched20=n" LC_ALL=C.UTF-8
 
-if [ -n "${RICHEDIT_ARCH-}" ]; then run_arch "$RICHEDIT_ARCH"; exit; fi # called by xvfb-run below
+if [ -n "${RICHEDIT_RUN-}" ]; then run_arch $RICHEDIT_RUN; exit; fi # called below
 
 [ $# -gt 0 ] || set -- i386 x86_64
 pids=()
 for arch in "$@"; do
-    RICHEDIT_ARCH=$arch xvfb-run -a "$here/run-tests.sh" "$build" "$work" & pids+=($!)
+    for driver in ${RICHEDIT_DRIVERS-x11 wayland}; do
+        display=; [ $driver = x11 ] && display='xvfb-run -a'
+        RICHEDIT_RUN="$arch $driver" $display "$here/run-tests.sh" "$build" "$work" & pids+=($!)
+    done
 done
 ret=0; for pid in "${pids[@]}"; do wait $pid || ret=1; done
 exit $ret
