@@ -185,6 +185,9 @@ jobs:
       GH_TOKEN: '' # not needed here
       FREETYPE_URL: https://downloads.sourceforge.net/project/freetype/freetype2/2.15.0/freetype-2.15.0.tar.xz
       FREETYPE_SHA256: 93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5
+      # Homebrew has no Intel binaries of mingw-w64 any more, and compiling it takes half an hour
+      LLVM_MINGW_URL: https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-macos-universal.tar.xz
+      LLVM_MINGW_SHA256: b4351e7d29b9b0a706802a29e9006b0c617e06608d8d781d521d463c783bf46c
     steps:
       - uses: actions/checkout@v5
         with:
@@ -202,9 +205,14 @@ jobs:
       - name: Install build tools
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          brew install -q bison mingw-w64
+          brew install -q bison
+          mkdir "$RUNNER_TEMP/llvm-mingw" && cd "$RUNNER_TEMP/llvm-mingw"
+          curl -sSfL --retry 3 -o ../llvm-mingw.tar.xz "$LLVM_MINGW_URL"
+          echo "$LLVM_MINGW_SHA256  ../llvm-mingw.tar.xz" | shasum -a 256 -c
+          tar xf ../llvm-mingw.tar.xz --strip-components 1
           {
-            echo "PATH=$(brew --prefix bison)/bin:$PATH"
+            # llvm-mingw comes last, because it has a clang too
+            echo "PATH=$(brew --prefix bison)/bin:$PATH:$RUNNER_TEMP/llvm-mingw/bin"
             echo "CC=clang -arch x86_64"
             echo "CXX=clang++ -arch x86_64"
             echo "PKG_CONFIG_LIBDIR=/nonexistent" # don't use Homebrew's libraries
@@ -235,7 +243,8 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
           cd "$RUNNER_TEMP/wine"
-          make -j"$(sysctl -n hw.ncpu)" > make.log 2>&1 || { grep -i -B2 -A8 'error' make.log | head -80; tail -30 make.log; exit 1; }
+          # nice, because GitHub gives up on a machine that is too busy to answer
+          nice make -j"$(sysctl -n hw.ncpu)" > make.log 2>&1 || { grep -i -B2 -A8 'error' make.log | head -80; tail -30 make.log; exit 1; }
           make install-lib > /dev/null
           cp "$HOME/wine-macos/lib/libfreetype.6.dylib" "$HOME/wine-macos/lib/wine/x86_64-unix/" # Wine looks for it there
 
