@@ -48,7 +48,13 @@ static void add_point( RECT *rect, int x, int y )
     else SetRect( rect, min( rect->left, x ), min( rect->top, y ), max( rect->right, x + 1 ), max( rect->bottom, y + 1 ) );
 }
 
-/* Wine's Wayland driver can't read the windows of other processes. There run-tests.sh sets RICHEDIT_SCREENSHOT, and whenever that
+static BOOL is_wayland(void)
+{
+    const char *driver = getenv( "RICHEDIT_DRIVER" ); /* set by run-tests.sh, Wine hides WAYLAND_DISPLAY */
+    return driver && !strcmp( driver, "wayland" );
+}
+
+/* Wine's Wayland and Mac drivers can't read the windows of other processes. There run-tests.sh sets RICHEDIT_SCREENSHOT, and whenever that
  * file doesn't exist, it stores a new screenshot from the compositor in it. */
 static HBITMAP load_screenshot( const char *path )
 {
@@ -86,7 +92,7 @@ static DWORD *get_pixels( HDC hdc, int x, int y, int width, int height )
     return ret;
 }
 
-/* get the pixels of a window from a screenshot of the whole compositor */
+/* get the pixels of a window from a screenshot of the whole screen */
 static DWORD *get_screenshot_pixels( const char *path, HWND hwnd, int width, int height )
 {
     HBITMAP bitmap = load_screenshot( path );
@@ -104,12 +110,23 @@ static DWORD *get_screenshot_pixels( const char *path, HWND hwnd, int width, int
 
     /* a Wayland client doesn't know where its window is, but it's the only one on a black background */
     bits = get_pixels( mem, 0, 0, bm.bmWidth, bm.bmHeight );
+    GetWindowRect( GetAncestor( hwnd, GA_ROOT ), &rect );
+    if (!is_wayland())
+    {
+        found = rect;
+        if (bm.bmWidth != GetSystemMetrics( SM_CXSCREEN ) || bm.bmHeight != GetSystemMetrics( SM_CYSCREEN ))
+        {
+            trace( "the screenshot is %dx%d, the screen is %dx%d\n", bm.bmWidth, bm.bmHeight,
+                   GetSystemMetrics( SM_CXSCREEN ), GetSystemMetrics( SM_CYSCREEN ));
+            SetRectEmpty( &found );
+        }
+    }
+    else
     for (y = 0; y < bm.bmHeight; y++)
         for (x = 0; x < bm.bmWidth; x++)
             if (bits[y * bm.bmWidth + x] & 0xffffff) add_point( &found, x, y );
     free( bits );
 
-    GetWindowRect( GetAncestor( hwnd, GA_ROOT ), &rect );
     ClientToScreen( hwnd, &pos );
     if (found.right - found.left == rect.right - rect.left && found.bottom - found.top == rect.bottom - rect.top)
         ret = get_pixels( mem, found.left + pos.x - rect.left, found.top + pos.y - rect.top, width, height );
@@ -212,8 +229,14 @@ static void check_preview( HWND main )
     BOOL last = FALSE;
 
     /* a Wayland compositor places windows itself, possibly partly off the screen, unless they are maximized */
-    if (getenv( "RICHEDIT_SCREENSHOT" )) ShowWindow( main, SW_MAXIMIZE );
-    else SetWindowPos( main, HWND_TOPMOST, 0, 0, 900, min( 900, GetSystemMetrics( SM_CYSCREEN )), SWP_SHOWWINDOW );
+    if (is_wayland()) ShowWindow( main, SW_MAXIMIZE );
+    else
+    {
+        RECT work;
+        SystemParametersInfoW( SPI_GETWORKAREA, 0, &work, 0 );
+        SetWindowPos( main, HWND_TOPMOST, work.left, work.top, min( 900, work.right - work.left ),
+                      min( 900, work.bottom - work.top ), SWP_SHOWWINDOW );
+    }
     PostMessageA( main, WM_COMMAND, ID_PREVIEW, 0 );
     while (!preview && GetTickCount() - start < TIMEOUT)
     {

@@ -100,6 +100,15 @@ jobs:
           name: riched20-x86
           path: dist/
 
+      - name: Pack the tests for macOS
+        run: tar cf tests.tar -C "$RUNNER_TEMP/build" dlls/riched20/{i386,x86_64}-windows/riched20.dll dlls/riched20/tests/{i386,x86_64}-windows/riched20_test.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tests-x86
+          path: tests.tar
+          retention-days: 1
+
   arm64:
     needs: merge
     if: needs.merge.outputs.build == 'yes'
@@ -162,6 +171,109 @@ jobs:
           name: riched20-arm64
           path: dist/
 
+  # The x86 DLLs with Wine's Mac display driver, on an Intel Mac, because GitHub rarely has a free Apple Silicon Mac. When
+  # the Intel Macs are gone, macos-26 should do: it can run the same x86-64 Wine through Rosetta, but that is untested.
+  # A native ARM64 Wine doesn't start there, because it needs an entitlement that requires an Apple developer certificate.
+  # Publishing doesn't wait for this job: building Wine takes almost two hours, and GitHub cancels it if no Mac is free.
+  macos:
+    needs: [merge, x86]
+    runs-on: macos-26-intel
+    timeout-minutes: 240
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: '' # not needed here
+      FREETYPE_URL: https://downloads.sourceforge.net/project/freetype/freetype2/2.15.0/freetype-2.15.0.tar.xz
+      FREETYPE_SHA256: 93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.merge.outputs.sha }}
+          persist-credentials: false
+
+      # WineHQ has no macOS packages, so Wine is built here once per Wine version
+      - name: Look for a cached Wine
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/wine-macos
+          key: wine-macos-v1-${{ needs.merge.outputs.version }}
+
+      - name: Install build tools
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          brew install -q bison mingw-w64
+          {
+            echo "PATH=$(brew --prefix bison)/bin:$PATH"
+            echo "CC=clang -arch x86_64"
+            echo "CXX=clang++ -arch x86_64"
+            echo "PKG_CONFIG_LIBDIR=/nonexistent" # don't use Homebrew's libraries
+            echo "HOST=--build=x86_64-apple-darwin --host=x86_64-apple-darwin" # also on Apple Silicon
+          } >> "$GITHUB_ENV"
+
+      - name: Build FreeType
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir "$RUNNER_TEMP/freetype" && cd "$RUNNER_TEMP/freetype"
+          curl -sSfL --retry 3 -o ../freetype.tar.xz "$FREETYPE_URL"
+          echo "$FREETYPE_SHA256  ../freetype.tar.xz" | shasum -a 256 -c
+          tar xf ../freetype.tar.xz --strip-components 1
+          ./configure $HOST --prefix="$HOME/wine-macos" --disable-static --without-{zlib,bzip2,png,harfbuzz,brotli} > configure.log
+          make -j"$(sysctl -n hw.ncpu)" > make.log 2>&1 || { tail -50 make.log; exit 1; }
+          make install > /dev/null
+
+      - name: Configure Wine for running the tests
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir "$RUNNER_TEMP/wine" && cd "$RUNNER_TEMP/wine"
+          "$GITHUB_WORKSPACE/configure" $HOST --prefix="$HOME/wine-macos" --enable-archs=i386,x86_64 --disable-tests --without-x \
+            FREETYPE_CFLAGS="-I$HOME/wine-macos/include/freetype2" FREETYPE_LIBS="-L$HOME/wine-macos/lib -lfreetype" \
+            CFLAGS=-O2 CROSSCFLAGS=-O2 > configure.log || { tail -50 configure.log; exit 1; }
+          tail -30 configure.log
+
+      - name: Build Wine for running the tests
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          cd "$RUNNER_TEMP/wine"
+          make -j"$(sysctl -n hw.ncpu)" > make.log 2>&1 || { grep -i -B2 -A8 'error' make.log | head -80; tail -30 make.log; exit 1; }
+          make install-lib > /dev/null
+          cp "$HOME/wine-macos/lib/libfreetype.6.dylib" "$HOME/wine-macos/lib/wine/x86_64-unix/" # Wine looks for it there
+
+      - uses: actions/cache/save@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: ~/wine-macos
+          key: wine-macos-v1-${{ needs.merge.outputs.version }}
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: tests-x86
+          path: tests
+
+      - name: Test
+        env:
+          RICHEDIT_DRIVERS: mac
+        run: |
+          mkdir "$RUNNER_TEMP/build" && tar xf tests/tests.tar -C "$RUNNER_TEMP/build"
+          export PATH="$HOME/wine-macos/bin:$PATH"
+          sw_vers; uname -m; wine --version
+          rc=0
+          for arch in x86_64 i386; do # one after the other, because they share the desktop
+            .github/richedit/run-tests.sh "$RUNNER_TEMP/build" "$RUNNER_TEMP/test" $arch || rc=1
+          done
+          mkdir screenshots
+          for arch in x86_64 i386; do
+            cp "$RUNNER_TEMP/test/prefix-$arch-mac/drive_c/richedit-screenshot.png" screenshots/$arch.png || true
+          done
+          exit $rc
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-macos
+          path: screenshots/
+          retention-days: 14
+
   publish:
     needs: [merge, x86, arm64]
     if: github.ref_name == 'formatrange'
@@ -174,6 +286,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v5
         with:
+          pattern: riched20-*
           path: dist
           merge-multiple: true
 
@@ -190,13 +303,15 @@ jobs:
             --notes "Built from $SHA. Unofficial, not from WineHQ. See the README for installation."
 
   report:
-    needs: [merge, x86, arm64, publish]
+    needs: [merge, x86, arm64, macos, publish]
     if: failure() && github.ref_name == 'formatrange'
     runs-on: ubuntu-24.04
     steps:
       - name: Report a failure
         run: |
           title='Automatic upstream merge, build or test failed'
-          body="No new DLLs were published by this run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          body="No new DLLs were published by this run"
+          [ "${{ needs.publish.result }}" = success ] && body="The DLLs were published, but the macOS test failed in this run"
+          body="$body: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           number=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
           if [ -n "$number" ]; then gh issue comment "$number" --body "$body"; else gh issue create --title "$title" --body "$body"; fi

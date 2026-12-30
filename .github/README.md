@@ -16,7 +16,13 @@ rich text, for example through FastReport. In stock Wine they are stubs, so such
 Once a day CI merges upstream, builds `riched20` for 32-bit x86, 64-bit x86 and ARM64, and tests each of them, ARM64 on a
 real ARM64 machine. It runs Wine's own riched20 tests, and opens a print preview in Wine's WordPad to check that all lines
 are drawn once and inside the margins. Everything runs twice: with Wine's X11 driver, and with its Wayland driver on a
-Wayland compositor (Weston) without any X server or Xwayland. The merge is pushed and new DLLs are published only if all of that succeeds.
+Wayland compositor (Weston) without any X server or Xwayland. The merge is pushed and new DLLs are published only if all
+of that succeeds.
+
+CI also runs the tests on an Intel Mac, with the x86 DLLs and Wine's Mac display driver, in a Wine built from the same
+sources. Publishing doesn't wait for that. Apple Silicon isn't tested, neither with that Wine through Rosetta, because
+GitHub rarely has such a Mac free, nor with the native ARM64 Wine for macOS 27, which needs an Apple developer certificate
+to start.
 
 ## Using the DLL for one program
 
@@ -47,7 +53,7 @@ results weren't compared with Windows. Of these programs, CI only tests Wine's W
 | SAMO-Soft TourAgent SQLNet 5.3.1 (FastReport 2.x) | 32-bit | Reports with rich text loop forever | Contracts are previewed and printed |
 | FastReport sample from [bug 51043](https://bugs.winehq.org/show_bug.cgi?id=51043) | 64-bit | Freezes | The report opens |
 | [RWordPad](https://github.com/katahiromz/RWordPad) 2024-05-16 | 64-bit | Print preview is blank | Print preview shows the text |
-| Wine's own WordPad | 64-bit; in CI also 32-bit and ARM64 | Print preview is blank | Print preview shows the text |
+| Wine's own WordPad | 64-bit; in CI also 32-bit and ARM64, and on an Intel Mac | Print preview is blank | Print preview shows the text |
 | [Graph](https://www.padowan.dk/download/) 4.4.2 ([bug 18023](https://bugs.winehq.org/show_bug.cgi?id=18023)) | 32-bit | Labels are invisible | Labels are visible |
 | Kremlin 2.21 installer ([bug 6254](https://bugs.winehq.org/show_bug.cgi?id=6254)) | 32-bit | Loops forever at the start | The welcome page opens |
 
