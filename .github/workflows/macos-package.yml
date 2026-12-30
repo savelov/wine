@@ -1,0 +1,260 @@
+name: macos-package
+
+# Builds an installable Wine for macOS. Only on its own branch for now.
+on:
+  push:
+    branches: [macos-package]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: macos-package
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: macos-26-intel
+    timeout-minutes: 240
+    env:
+      LLVM_MINGW: https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-macos-universal.tar.xz b4351e7d29b9b0a706802a29e9006b0c617e06608d8d781d521d463c783bf46c
+      FREETYPE: https://downloads.sourceforge.net/project/freetype/freetype2/2.15.0/freetype-2.15.0.tar.xz 93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5
+      GMP: https://ftpmirror.gnu.org/gmp/gmp-6.3.0.tar.xz a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898
+      NETTLE: https://ftpmirror.gnu.org/nettle/nettle-4.0.tar.gz 3addbc00da01846b232fb3bc453538ea5468da43033f21bb345cb1e9073f5094
+      LIBTASN1: https://ftpmirror.gnu.org/libtasn1/libtasn1-4.21.0.tar.gz 1d8a444a223cc5464240777346e125de51d8e6abf0b8bac742ac84609167dc87
+      GNUTLS: https://www.gnupg.org/ftp/gcrypt/gnutls/v3.8/gnutls-3.8.14.tar.xz 7e2d258071f5db9620aa7ff34259331d004f7beafa3eb18560cfaf60acfbf02a
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Prepare
+        id: prepare
+        run: |
+          # everything that ends up in the installed files, but not the packaging itself
+          echo "key=wine-macos-package-v1-$(git ls-tree HEAD | grep -v '\.github$' | shasum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          {
+            echo "DEPS=$RUNNER_TEMP/deps"
+            echo "WINE_DIR=$RUNNER_TEMP/install"
+            echo "CC=clang -arch x86_64"
+            echo "CXX=clang++ -arch x86_64"
+            echo "HOST=--build=x86_64-apple-darwin --host=x86_64-apple-darwin"
+          } >> "$GITHUB_ENV"
+          cat > "$RUNNER_TEMP/fetch" <<'EOF'
+          #!/bin/bash
+          # fetch <dir> <url> <sha256>: download, check and unpack
+          set -e
+          mkdir -p "$RUNNER_TEMP/src/$1"
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/$1.tar" "$2"
+          echo "$3  $RUNNER_TEMP/$1.tar" | shasum -a 256 -c
+          tar xf "$RUNNER_TEMP/$1.tar" -C "$RUNNER_TEMP/src/$1" --strip-components 1
+          EOF
+          chmod +x "$RUNNER_TEMP/fetch"
+
+      - name: Look for a cached build
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/install
+          key: ${{ steps.prepare.outputs.key }}
+
+      - name: Install build tools
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          brew install -q bison
+          "$RUNNER_TEMP/fetch" llvm-mingw $LLVM_MINGW
+          # llvm-mingw comes last, because it has a clang too
+          echo "PATH=$(brew --prefix bison)/bin:$PATH:$RUNNER_TEMP/src/llvm-mingw/bin" >> "$GITHUB_ENV"
+
+      - name: Look for cached FreeType and GnuTLS
+        id: deps
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/deps
+          key: wine-macos-package-deps-v1
+
+      - name: Build FreeType and GnuTLS
+        if: steps.cache.outputs.cache-hit != 'true' && steps.deps.outputs.cache-hit != 'true'
+        run: |
+          jobs=-j$(sysctl -n hw.ncpu)
+          export PKG_CONFIG_LIBDIR="$DEPS/lib/pkgconfig" # don't use Homebrew's libraries
+          # build <name> "<url> <sha256>" <configure options>
+          build()
+          {
+            local name=$1 log=$RUNNER_TEMP/$1.log
+            "$RUNNER_TEMP/fetch" $name $2
+            shift 2
+            cd "$RUNNER_TEMP/src/$name"
+            ./configure $HOST --prefix="$DEPS" --libdir="$DEPS/lib" "$@" > "$log" 2>&1 || { echo "$name: configure failed"; tail -50 "$log"; exit 1; }
+            grep -i 'unrecognized options' "$log" || true
+            make $jobs > "$log" 2>&1 || { echo "$name: make failed"; grep -i -B2 -A8 'error' "$log" | head -60; tail -30 "$log"; exit 1; }
+            make install > "$log" 2>&1 || { echo "$name: make install failed"; tail -30 "$log"; exit 1; }
+            mkdir -p "$DEPS/licenses/$name"
+            find . -maxdepth 2 \( -name 'COPYING*' -o -name 'LICENSE*' -o -name 'FTL.TXT' \) -exec cp {} "$DEPS/licenses/$name/" \;
+            echo "$name built after $SECONDS s, licenses:" $(ls "$DEPS/licenses/$name")
+          }
+
+          # everything except FreeType is linked into GnuTLS, so that there is only one more library to ship
+          (build freetype "$FREETYPE" --disable-static --without-{zlib,bzip2,png,harfbuzz,brotli}) & a=$!
+          (build libtasn1 "$LIBTASN1" --disable-shared --with-pic --disable-doc) & b=$!
+          (
+            (build gmp "$GMP" --disable-shared --with-pic CFLAGS="-O2 -std=gnu17")
+            (build nettle "$NETTLE" --disable-shared --disable-documentation CPPFLAGS="-I$DEPS/include" LDFLAGS="-L$DEPS/lib")
+          ) & c=$!
+          wait $a; wait $b; wait $c
+          (build gnutls "$GNUTLS" --disable-static --with-included-unistring --without-p11-kit --without-idn \
+            --without-zlib --without-brotli --without-zstd --without-tpm --without-tpm2 --without-leancrypto \
+            --disable-doc --disable-tools --disable-tests --disable-cxx --disable-nls --disable-libdane \
+            GMP_CFLAGS="-I$DEPS/include" GMP_LIBS="-L$DEPS/lib -lgmp")
+          otool -L "$DEPS"/lib/lib{freetype,gnutls}.dylib
+
+      - uses: actions/cache/save@v4
+        if: steps.cache.outputs.cache-hit != 'true' && steps.deps.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/deps
+          key: wine-macos-package-deps-v1
+
+      - name: Configure Wine
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir "$RUNNER_TEMP/wine" && cd "$RUNNER_TEMP/wine"
+          export PKG_CONFIG_LIBDIR=/nonexistent
+          "$GITHUB_WORKSPACE/configure" $HOST --prefix="$WINE_DIR" --enable-archs=i386,x86_64 --disable-tests --without-x \
+            FREETYPE_CFLAGS="-I$DEPS/include/freetype2" FREETYPE_LIBS="-L$DEPS/lib -lfreetype" \
+            GNUTLS_CFLAGS="-I$DEPS/include" GNUTLS_LIBS="-L$DEPS/lib -lgnutls" \
+            CFLAGS=-O2 CROSSCFLAGS=-O2 > configure.log || { tail -50 configure.log; exit 1; }
+          tail -30 configure.log
+          grep -E 'SONAME_LIB(FREETYPE|GNUTLS|CUPS) ' include/config.h
+          [ "$(grep -cE '^#define SONAME_LIB(FREETYPE|GNUTLS|CUPS) ' include/config.h)" = 3 ]
+
+      - name: Build Wine
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          cd "$RUNNER_TEMP/wine"
+          # nice, because GitHub gives up on a machine that is too busy to answer
+          nice make -j"$(sysctl -n hw.ncpu)" > make.log 2>&1 || { grep -i -B2 -A8 'error' make.log | head -80; tail -30 make.log; exit 1; }
+          make install-lib > /dev/null
+          unix=$WINE_DIR/lib/wine/x86_64-unix # Wine looks for libraries there
+          for lib in freetype gnutls; do
+            file=$(basename "$(otool -D "$DEPS/lib/lib$lib.dylib" | tail -1)")
+            cp -L "$DEPS/lib/$file" "$unix/$file"
+            chmod u+w "$unix/$file"
+            install_name_tool -id "@rpath/$file" "$unix/$file"
+          done
+          cp -R "$DEPS/licenses" "$WINE_DIR/licenses"
+
+      - uses: actions/cache/save@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/install
+          key: ${{ steps.prepare.outputs.key }}
+
+      - name: Package
+        run: |
+          name=wine-formatrange-$(sed 's/^Wine version //' VERSION)-macos-x86_64
+          mkdir "$RUNNER_TEMP/package" && cd "$RUNNER_TEMP/package"
+          mv "$WINE_DIR" "$name" # nothing is left at the original place, so the tests show whether it can be moved
+          rm -rf "$DEPS" "$name/include"
+          cp "$GITHUB_WORKSPACE/.github/richedit/README-macos.txt" "$name/README.txt"
+          mkdir "$name/licenses/wine" && cp "$GITHUB_WORKSPACE"/{LICENSE,COPYING.LIB} "$name/licenses/wine/"
+          {
+            echo "Wine: https://github.com/savelov/wine/tree/$GITHUB_SHA"
+            printf '%s\n' "FreeType: ${FREETYPE% *}" "GMP: ${GMP% *}" "Nettle: ${NETTLE% *}" "Libtasn1: ${LIBTASN1% *}" "GnuTLS: ${GNUTLS% *}"
+          } > "$name/licenses/SOURCES"
+          # only libraries of the system or of the package itself
+          find "$name/bin" "$name/lib/wine/x86_64-unix" -type f | while read -r file; do
+            otool -L "$file" 2>/dev/null | sed 1d | awk '{ print $1 }'
+          done | sort -u | tee "$RUNNER_TEMP/libraries"
+          if grep -vE '^(/usr/lib/|/System/Library/|@rpath/|@loader_path/)' "$RUNNER_TEMP/libraries"; then echo "These libraries are not in the package"; exit 1; fi
+          tar cJf "$name.tar.xz" "$name"
+          shasum -a 256 "$name.tar.xz" | tee SHA256SUMS
+          ls -l; du -sh "$name"
+          echo "NAME=$name" >> "$GITHUB_ENV"
+          # test what is in the archive
+          mkdir "$RUNNER_TEMP/unpacked dir" && tar xf "$name.tar.xz" -C "$RUNNER_TEMP/unpacked dir" && rm -rf "$name"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wine-macos
+          path: |
+            ${{ runner.temp }}/package/*.tar.xz
+            ${{ runner.temp }}/package/SHA256SUMS
+          compression-level: 0
+          retention-days: 14
+
+      - name: Test HTTPS from a 32-bit program
+        run: |
+          export PATH="$RUNNER_TEMP/unpacked dir/$NAME/bin:$PATH" WINEPREFIX="$RUNNER_TEMP/prefix-https" WINEDLLOVERRIDES="mscoree,mshtml="
+          wine --version
+          WINEDEBUG=-all perl -e 'alarm 360; exec @ARGV' wineboot -i
+          cp .github/richedit/https.vbs "$WINEPREFIX/drive_c/"
+          perl -e 'alarm 120; exec @ARGV' wine 'C:\windows\syswow64\cscript.exe' //nologo 'C:\https.vbs' 2>&1 | tee https.log
+          wineserver -k || true
+          grep -q 'HTTPS status 200' https.log
+
+      - name: Find the tests of the last main run
+        id: tests
+        if: always() && env.NAME != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=tests-x86" \
+            --jq '[.artifacts[]|select(.expired|not)][0]|"run=\(.workflow_run.id)"' >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@v5
+        if: always() && steps.tests.outputs.run != ''
+        with:
+          name: tests-x86
+          path: tests
+          run-id: ${{ steps.tests.outputs.run }}
+          github-token: ${{ github.token }}
+
+      - name: Test the package's own riched20
+        if: always() && steps.tests.outputs.run != ''
+        env:
+          RICHEDIT_DRIVERS: mac
+          RICHEDIT_DLL: builtin
+        run: |
+          mkdir "$RUNNER_TEMP/build" && tar xf tests/tests.tar -C "$RUNNER_TEMP/build"
+          export PATH="$RUNNER_TEMP/unpacked dir/$NAME/bin:$PATH"
+          rc=0
+          for arch in x86_64 i386; do # one after the other, because they share the desktop
+            .github/richedit/run-tests.sh "$RUNNER_TEMP/build" "$RUNNER_TEMP/test" $arch || rc=1
+          done
+          mkdir screenshots
+          for arch in x86_64 i386; do
+            cp "$RUNNER_TEMP/test/prefix-$arch-mac/drive_c/richedit-screenshot.png" screenshots/$arch.png || true
+          done
+          exit $rc
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-package
+          path: screenshots/
+          retention-days: 14
+
+  publish:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: wine-macos
+          path: dist
+
+      - name: Publish the trial package
+        run: |
+          cd dist && sha256sum -c SHA256SUMS
+          gh release delete wine-macos-trial --yes --cleanup-tag 2>/dev/null || true
+          gh release create wine-macos-trial * --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Trial: Wine for macOS with the print preview fix" \
+            --notes "Unofficial trial build for Intel Macs, and for Apple Silicon through Rosetta (untested). Built from $GITHUB_SHA. See README.txt in the archive."

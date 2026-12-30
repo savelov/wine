@@ -3,6 +3,8 @@
 # Runs the riched20 tests against the freshly built DLL inside an installed Wine, all architectures in parallel.
 # The default is i386 and x86_64. RICHEDIT_DRIVERS selects the graphics drivers, the default is "x11 wayland".
 #
+# RICHEDIT_DLL=builtin tests the DLL that is part of the installed Wine instead of the freshly built one.
+#
 # mac runs on the Mac desktop. x11 runs on Xvfb. wayland runs on Weston without a screen, with neither an X server nor Xwayland.
 # Each run uses a single display from creating the prefix to the last test, and Wine is shut down between
 # the steps. Otherwise a test can join a session whose explorer.exe is stuck on a display that no longer exists, and
@@ -64,7 +66,7 @@ run_arch()
     WINEDEBUG=-all timeout $((120 * slow)) wineboot -i >/dev/null 2>&1
     stop_wine
     [ -d "$WINEPREFIX/drive_c/windows/$dir" ] || { echo "$name: no prefix"; return 1; }
-    python3 "$here/export-dll.py" "$build/dlls/riched20/$arch-windows/riched20.dll" "$WINEPREFIX/drive_c/windows/$dir/riched20.dll" || return 1
+    [ $dll = builtin ] || python3 "$here/export-dll.py" "$build/dlls/riched20/$arch-windows/riched20.dll" "$WINEPREFIX/drive_c/windows/$dir/riched20.dll" || return 1
     cd "$WINEPREFIX" || return 1
     [ $driver = x11 ] || take_screenshots
     for t in ${RICHEDIT_TESTS-editor richole txtsrv wordpad}; do
@@ -73,7 +75,7 @@ run_arch()
             WINEDEBUG=+loaddll timeout $((90 * slow)) wine "$build/dlls/riched20/tests/$arch-windows/riched20_test.exe" $t >"$log" 2>&1
             status=$?
             stop_wine
-            if [ $status -eq 0 ] && grep -aq 'tests executed' "$log" && grep -aqi 'riched20\.dll.*: native' "$log" &&
+            if [ $status -eq 0 ] && grep -aq 'tests executed' "$log" && grep -aqi 'riched20\.dll.*: '$dll "$log" &&
                grep -aqi "wine$driver\.drv" "$log" && ! grep -aq nodrv_ "$log"; then
                 echo "PASS $name $t (attempt $attempt): $(grep -a 'tests executed' "$log")"; continue 2
             fi
@@ -89,7 +91,8 @@ run_arch()
 }
 
 build=$(realpath "$1"); mkdir -p "$2"; work=$(realpath "$2"); here=$(dirname "$(realpath "$0")"); shift 2
-export WINEDLLOVERRIDES="mscoree,mshtml=;riched20=n" LC_ALL=C.UTF-8
+dll=${RICHEDIT_DLL-native}
+export WINEDLLOVERRIDES="mscoree,mshtml=;riched20=$dll" LC_ALL=C.UTF-8
 
 if [ -n "${RICHEDIT_RUN-}" ]; then run_arch $RICHEDIT_RUN; exit; fi # called below
 
